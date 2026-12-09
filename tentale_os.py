@@ -967,6 +967,17 @@ class MarathonApp(QWidget):
         self.sounds.cancel()
         self.scene = None
         self.pages.setCurrentIndex(0)
+        if (
+            to_background
+            and self.tray is not None
+            and self.tray.isVisible()
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            self.hide()
+            self.setWindowState(Qt.WindowState.WindowNoState)
+            self.setGeometry(self.window_geometry)
+            return
+
         self.showNormal()
         self.setGeometry(self.window_geometry)
         if to_background:
