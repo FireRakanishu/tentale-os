@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Editors and Windows Explorer
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Local diary data and settings
+tasks_db.txt
+config.json
+diary.json
+diary.lock
