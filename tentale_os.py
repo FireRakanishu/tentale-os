@@ -15,8 +15,8 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from PyQt6.QtCore import QLockFile, QPoint, QStandardPaths, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtCore import QEvent, QLockFile, QPoint, QRect, QStandardPaths, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QLinearGradient, QPainter, QPalette, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -27,7 +27,6 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -58,13 +57,57 @@ BOOT_ART = (
 HEX_ART = (
     "       ________       ",
     "      /        \\      ",
-    "     /  ██████  \\     ",
-    "    /  ██    ██  \\    ",
-    "   <   ██    ██   >   ",
-    "    \\  ██    ██  /    ",
-    "     \\  ██████  /     ",
+    "     /  ######  \\     ",
+    "    /  ##    ##  \\    ",
+    "   <   ##    ##   >   ",
+    "    \\  ##    ##  /    ",
+    "     \\  ######  /     ",
     "      \\________/      ",
 )
+CHECKMARK_ART = (
+    "           ##",
+    "          ##",
+    "         ##",
+    "        ##",
+    "  ##   ##",
+    " #### ##",
+    "  #####",
+    "   ###",
+    "    #",
+)
+TITLE = "T E N T A L E   O S"
+GLITCH_LETTERS = {
+    letter: replacement
+    for letters, replacement in (
+        ("AaАа", "@"), ("EeЕе", "3"), ("Ll", "1"), ("OoОо", "0"),
+        ("SsСс", "5"), ("TtТт", "7"), ("IiІі", "|"),
+    )
+    for letter in letters
+}
+GLITCH_DURATIONS = {"letters": 280, "scanline": 620, "noise": 440, "tint": 740, "tear": 320}
+GLITCH_COLORS = ("#85f6b6", "#70dcec", "#d18fbf", "#e7b76b")
+SCENE_MELODIES = {
+    "boot": (
+        ((392, 65), (523, 75), (784, 85), (1047, 135)),
+    ),
+    "checkmark": (
+        ((659, 55), (784, 65), (1047, 75), (1319, 125)),
+        ((784, 55), (988, 65), (1175, 75), (1568, 120)),
+        ((523, 55), (659, 55), (1047, 70), (784, 60), (1047, 115)),
+        ((587, 55), (740, 65), (880, 70), (1175, 125)),
+    ),
+    "victory": (
+        ((523, 85), (659, 85), (784, 95), (1047, 115), (1319, 100), (1568, 220)),
+        ((587, 85), (740, 85), (880, 95), (1175, 115), (1480, 100), (1760, 220)),
+        ((659, 85), (784, 85), (988, 90), (1319, 105), (1047, 95), (1568, 220)),
+    ),
+    "sleep": (
+        ((1047, 95), (784, 105), (659, 120), (523, 150), (262, 220)),
+        ((988, 95), (784, 105), (587, 120), (392, 150), (196, 220)),
+        ((880, 95), (659, 105), (523, 125), (440, 150), (220, 220)),
+        ((1047, 95), (880, 105), (698, 120), (523, 150), (349, 220)),
+    ),
+}
 STYLE = """
 QWidget#terminal, QWidget#dashboard { background: #0f0f0f; }
 QWidget#dashboard { border: 1px solid #333; }
@@ -80,14 +123,14 @@ QLineEdit:focus { border-color: #468952; }
 QScrollArea { border: none; background: #0f0f0f; }
 QWidget#taskList, QWidget#taskList > QWidget { background: #0f0f0f; }
 QFrame#task { background: #191c19; border: 1px solid #333933; border-radius: 4px; }
-QFrame#taskFlash { background: #123822; border: 1px solid #52c575; border-radius: 4px; }
 QPushButton {
     color: #b0d7b6; background: #181e19; border: 1px solid #343e36;
     border-radius: 3px; padding: 4px 8px;
 }
 QPushButton:hover, QPushButton:focus { border-color: #68a972; }
 QPushButton#complete { background: #10321a; color: #75ff94; font-weight: bold; }
-QLabel#scene { background: #030703; color: #4dff72; padding: 20px; }
+QWidget#scene { background: #030703; }
+QWidget#scene QLabel { color: #4dff72; padding: 6px; }
 """
 
 
@@ -320,17 +363,146 @@ class TaskItem(QFrame):
         self.button.setObjectName("complete")
         self.button.setAccessibleName(f"Завершить задачу {task.text}")
         self.button.setFixedWidth(44)
-        self.button.clicked.connect(lambda: on_complete(task, self))
+        self.button.clicked.connect(lambda: on_complete(task))
         row.addWidget(self.label, 1)
         row.addWidget(self.button)
 
-    def flash_completed(self) -> None:
-        self.button.setEnabled(False)
-        self.button.setText("✓")
-        self.setObjectName("taskFlash")
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.update()
+
+class GlitchOverlay(QWidget):
+    def __init__(self, dashboard: QWidget):
+        super().__init__(dashboard)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.effect = ""
+        self.snapshot = QPixmap()
+        self.animation = QVariantAnimation(self)
+        self.animation.setStartValue(0.0)
+        self.animation.setEndValue(1.0)
+        self.animation.valueChanged.connect(lambda _: self.update())
+        self.animation.finished.connect(self.stop)
+        dashboard.installEventFilter(self)
+        self.hide()
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Hide):
+            self.stop()
+        return super().eventFilter(watched, event)
+
+    def start(self, effect: str) -> None:
+        self.stop()
+        dashboard = self.parentWidget()
+        self.setGeometry(dashboard.rect())
+        width = random.randint(self.width() // 3, 3 * self.width() // 4)
+        height = random.randint(36, min(self.height(), 150))
+        x = random.randint(0, self.width() - width)
+        y = random.randint(0, self.height() - height)
+        self.region = QRect(x, y, width, height)
+        self.accent = QColor(random.choice(GLITCH_COLORS))
+        self.glyphs = self.pick_glyphs() if effect == "letters" else None
+        self.effect = "noise" if effect == "letters" and self.glyphs is None else effect
+
+        if self.effect == "noise":
+            self.blocks = [
+                QRect(
+                    x + random.randrange(width), y + random.randrange(height),
+                    random.randint(2, 34), random.randint(1, 5),
+                )
+                for _ in range(32)
+            ]
+        elif self.effect == "tear":
+            self.snapshot = dashboard.grab(self.region)
+            self.shift = random.choice((-13, -8, 8, 13))
+
+        self.animation.setDuration(GLITCH_DURATIONS[self.effect])
+        self.raise_()
+        self.show()
+        self.animation.start()
+
+    def stop(self) -> None:
+        self.animation.stop()
+        self.hide()
+        self.snapshot = QPixmap()
+        self.glyphs = None
+
+    def pick_glyphs(self) -> tuple[QRect, QFont, str, QColor, QColor] | None:
+        dashboard = self.parentWidget()
+        options = []
+        for label in dashboard.findChildren(QLabel):
+            original = label.text()
+            if not label.isVisible() or not original or "\n" in original:
+                continue
+            area = label.contentsRect()
+            metrics = label.fontMetrics()
+            if metrics.horizontalAdvance(original) > area.width():
+                continue
+            positions = [index for index, letter in enumerate(original) if letter in GLITCH_LETTERS]
+            if positions and label.visibleRegion().boundingRect().contains(area):
+                options.append((label, area, positions))
+
+        if not options:
+            return None
+
+        label, area, positions = random.choice(options)
+        letters = list(label.text())
+        for index in random.sample(positions, k=min(len(positions), random.randint(1, 3))):
+            letters[index] = GLITCH_LETTERS[letters[index]]
+        changed = "".join(letters)
+        metrics = label.fontMetrics()
+        text_width = max(metrics.horizontalAdvance(label.text()), metrics.horizontalAdvance(changed))
+        height = min(area.height(), metrics.height() + 2)
+        top_left = area.topLeft() + QPoint(0, (area.height() - height) // 2)
+        rect = QRect(label.mapTo(dashboard, top_left), area.size())
+        rect.setWidth(min(area.width(), text_width + 2))
+        rect.setHeight(height)
+        background = QColor("#191c19" if isinstance(label.parentWidget(), TaskItem) else "#0f0f0f")
+        foreground = label.palette().color(QPalette.ColorRole.WindowText)
+        return rect, label.font(), changed, background, foreground
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        progress = float(self.animation.currentValue())
+        alpha = min(1.0, progress * 7, (1.0 - progress) * 4)
+        if self.effect == "letters":
+            rect, font, changed, background, foreground = self.glyphs
+            painter.setClipRect(rect)
+            painter.fillRect(rect, background)
+            painter.setFont(font)
+            painter.setPen(foreground)
+            painter.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), changed)
+            return
+
+        region = self.region
+        painter.setClipRect(region)
+        color = QColor(self.accent)
+        if self.effect == "noise":
+            for index, block in enumerate(self.blocks):
+                color.setAlpha(int(alpha * (32 + (index % 5) * 26)))
+                painter.fillRect(block, color)
+        elif self.effect == "scanline":
+            y = region.top() + round(progress * (region.height() - 1))
+            for offset, strength in ((-6, 16), (-3, 40), (0, 145), (3, 75), (8, 26)):
+                color.setAlpha(int(alpha * strength))
+                painter.fillRect(region.left(), y + offset, region.width(), 2, color)
+        elif self.effect == "tint":
+            fade = QLinearGradient(region.left(), region.top(), region.right(), region.bottom())
+            color.setAlpha(0)
+            fade.setColorAt(0, color)
+            color.setAlpha(int(alpha * 108))
+            fade.setColorAt(0.28 + progress * 0.44, color)
+            color.setAlpha(0)
+            fade.setColorAt(1, color)
+            painter.fillRect(region, fade)
+        elif self.effect == "tear":
+            for index, offset in enumerate((self.shift, -self.shift, self.shift)):
+                stripe = QRect(
+                    region.left(), region.top() + (index + 1) * region.height() // 4,
+                    region.width(), 4 + index * 3,
+                )
+                painter.setClipRect(stripe, Qt.ClipOperation.ReplaceClip)
+                painter.setOpacity(alpha * 0.8)
+                painter.drawPixmap(region.topLeft() + QPoint(offset, 0), self.snapshot)
+                color.setAlpha(92)
+                painter.fillRect(stripe, color)
 
 
 class MarathonApp(QWidget):
@@ -348,18 +520,24 @@ class MarathonApp(QWidget):
         self.future_open = False
         self.showing_log = False
         self.scene: str | None = None
+        self.last_melodies: dict[str, int] = {}
         self.tray: QSystemTrayIcon | None = None
-        self.hotkey_handle = None
+        self.hotkey_handles = []
         self.keyboard = None
 
         self.init_ui()
         self.init_tray()
-        self.trigger_restore.connect(self.restore_window)
+        self.trigger_restore.connect(self.restore_window, Qt.ConnectionType.QueuedConnection)
         self.register_hotkey()
 
         self.scene_timer = QTimer(self)
         self.scene_timer.setInterval(50)
         self.scene_timer.timeout.connect(self.update_scene)
+
+        self.glitch_timer = QTimer(self)
+        self.glitch_timer.setSingleShot(True)
+        self.glitch_timer.timeout.connect(self.start_idle_glitch)
+        self.schedule_idle_glitch()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.check_day_and_reminders)
@@ -396,7 +574,7 @@ class MarathonApp(QWidget):
         body.setSpacing(8)
 
         header = QHBoxLayout()
-        title = plain_label("T E N T A L E   O S", "title")
+        title = plain_label(TITLE, "title")
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         header.addWidget(title, 1)
         self.sound_button = QPushButton()
@@ -441,15 +619,31 @@ class MarathonApp(QWidget):
         footer.addWidget(self.undo_button)
         body.addLayout(footer)
 
-        self.scene_label = plain_label("", "scene")
-        self.scene_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scene_label.setFont(QFont(fonts.family(), 16))
-        self.scene_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.scene_page = QWidget()
+        self.scene_page.setObjectName("scene")
+        scene_layout = QVBoxLayout(self.scene_page)
+        scene_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        scene_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        scene_font.setPointSize(16)
+        self.scene_art = QLabel()
+        self.scene_art.setTextFormat(Qt.TextFormat.PlainText)
+        self.scene_art.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.scene_art.setFont(scene_font)
+        self.scene_message_label = plain_label("")
+        self.scene_message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scene_message_label.setFont(scene_font)
+        hint = plain_label("Esc · пропустить")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        scene_layout.addWidget(self.scene_art, alignment=Qt.AlignmentFlag.AlignHCenter)
+        scene_layout.addWidget(self.scene_message_label)
+        scene_layout.addWidget(hint)
         self.pages.addWidget(dashboard)
-        self.pages.addWidget(self.scene_label)
+        self.pages.addWidget(self.scene_page)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.pages)
+        self.glitch_overlay = GlitchOverlay(dashboard)
+        self.scroll.verticalScrollBar().valueChanged.connect(self.glitch_overlay.stop)
 
         self.escape_shortcut = QShortcut(QKeySequence("Esc"), self)
         self.escape_shortcut.setAutoRepeat(False)
@@ -457,11 +651,13 @@ class MarathonApp(QWidget):
 
     def init_tray(self) -> None:
         pixmap = QPixmap(32, 32)
-        pixmap.fill(QColor("#42e962"))
+        pixmap.fill(QColor("#102518"))
+        painter = QPainter(pixmap)
+        painter.fillRect(5, 6, 22, 4, QColor("#68ff92"))
+        painter.fillRect(14, 10, 4, 16, QColor("#68ff92"))
+        painter.end()
         icon = QIcon(pixmap)
         self.setWindowIcon(icon)
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            return
 
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setToolTip(APP_NAME)
@@ -482,24 +678,30 @@ class MarathonApp(QWidget):
             return
         try:
             import keyboard
+        except ImportError:
+            self.set_status("Хоткей недоступен. Верни окно через панель задач.")
+            return
 
-            self.keyboard = keyboard
-            self.hotkey_handle = keyboard.add_hotkey(
-                "ctrl+=", self.trigger_restore.emit, trigger_on_release=True
-            )
-        except (ImportError, OSError, RuntimeError, ValueError):
-            logging.warning("Не удалось зарегистрировать Ctrl+=.", exc_info=True)
-            self.set_status("Ctrl+= недоступен. Окно можно вернуть через трей или панель задач.")
+        self.keyboard = keyboard
+        for shortcut in ("ctrl+=", "ctrl+alt+t"):
+            try:
+                handle = keyboard.add_hotkey(shortcut, self.trigger_restore.emit)
+            except (OSError, RuntimeError, ValueError):
+                logging.warning("Не удалось зарегистрировать %s.", shortcut, exc_info=True)
+            else:
+                self.hotkey_handles.append(handle)
+        if not self.hotkey_handles:
+            self.set_status("Хоткей недоступен. Верни окно через панель задач.")
 
     def cleanup(self) -> None:
-        if self.hotkey_handle is not None:
-            self.keyboard.remove_hotkey(self.hotkey_handle)
+        for handle in self.hotkey_handles:
+            self.keyboard.remove_hotkey(handle)
         self.sounds.close()
         if self.tray is not None:
             self.tray.hide()
 
     def on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self.restore_window()
 
     def set_status(self, message: str) -> None:
@@ -529,6 +731,7 @@ class MarathonApp(QWidget):
             self.set_status("Звук включён." if enabled else "Звук отключён.")
 
     def render_tasks(self) -> None:
+        self.glitch_overlay.stop()
         while self.tasks_layout.count():
             widget = self.tasks_layout.takeAt(0).widget()
             widget.hide()
@@ -639,7 +842,7 @@ class MarathonApp(QWidget):
             self.render_tasks()
             self.input.setFocus()
 
-    def complete_task(self, task: Task, item: TaskItem) -> None:
+    def complete_task(self, task: Task) -> None:
         if self.scene is not None:
             return
         now = datetime.now()
@@ -651,13 +854,12 @@ class MarathonApp(QWidget):
         self.set_status("Задача выполнена.")
         self.undo_button.show()
 
-        if task.due_date <= self.today and not self.diary.pending_by(self.today):
-            self.render_tasks()
+        day_complete = task.due_date <= self.today and not self.diary.pending_by(self.today)
+        self.render_tasks()
+        if day_complete:
             self.start_scene("victory", "[SYS] ПРОТОКОЛ ДНЯ ЗАВЕРШЁН.")
         else:
-            item.flash_completed()
-            self.sounds.play(((1046, 45), (1567, 55)))
-            QTimer.singleShot(160, self.render_tasks)
+            self.start_scene("checkmark", "")
 
     def undo_completion(self) -> None:
         if self.last_completed_id is None:
@@ -691,6 +893,17 @@ class MarathonApp(QWidget):
                 return
             self.last_activity = monotonic()
 
+    def schedule_idle_glitch(self) -> None:
+        self.glitch_timer.start(random.randint(5_000, 10_000))
+
+    def start_idle_glitch(self) -> None:
+        self.schedule_idle_glitch()
+        if self.scene is not None or not self.isVisible() or self.isMinimized():
+            return
+
+        effects = [effect for effect in GLITCH_DURATIONS if effect != self.glitch_overlay.effect]
+        self.glitch_overlay.start(random.choice(effects))
+
     def start_boot_scene(self) -> None:
         today = date.today()
         if self.scene is not None or not self.isVisible() or self.isMinimized():
@@ -704,41 +917,48 @@ class MarathonApp(QWidget):
     def start_scene(self, scene: str, message: str) -> None:
         if self.scene is not None:
             return
+        self.glitch_overlay.stop()
         self.scene = scene
         self.scene_message = message
         self.scene_step = 0
         self.window_geometry = self.geometry()
-        self.pages.setCurrentWidget(self.scene_label)
+        self.pages.setCurrentWidget(self.scene_page)
         self.showFullScreen()
-        if scene == "victory":
-            self.sounds.play(((523, 45), (659, 45), (783, 45), (1046, 90)))
-        elif scene == "sleep":
-            self.sounds.play(((880, 120), (660, 120), (440, 120), (330, 150)))
-        else:
-            self.sounds.play(((880, 45), (1175, 75)))
+        variants = SCENE_MELODIES[scene]
+        previous = self.last_melodies.get(scene)
+        choices = [index for index in range(len(variants)) if index != previous]
+        index = random.choice(choices) if choices else 0
+        self.last_melodies[scene] = index
+        self.sounds.play(variants[index])
         self.update_scene()
         self.scene_timer.start()
 
     def update_scene(self) -> None:
-        if self.scene_step >= 28:
+        if self.scene_step >= (12 if self.scene == "checkmark" else 28):
             self.finish_scene()
             return
         if self.scene == "boot":
             lines = BOOT_ART[: min(len(BOOT_ART), self.scene_step // 5 + 1)]
             message = self.scene_message if self.scene_step >= 15 else ""
+            width = max(map(len, BOOT_ART))
+            lines = tuple(line.center(width) for line in lines)
         else:
+            art = HEX_ART if self.scene == "sleep" else CHECKMARK_ART
+            width = max(map(len, art))
             lines = tuple(
                 "".join(
-                    random.choice("░▒▓█X#") if char == "█" and random.random() < 0.1 else char
+                    random.choice(".:+#X%") if char == "#" and random.random() < 0.1 else char
                     for char in line
                 )
-                for line in HEX_ART
+                for line in (
+                    row.strip().center(width) if self.scene == "sleep" else row.ljust(width)
+                    for row in art
+                )
             )
             message = self.scene_message
 
-        width = max(map(len, lines))
-        art = "\n".join(line.center(width) for line in lines)
-        self.scene_label.setText(f"{art}\n\n{message}\n\nEsc · пропустить")
+        self.scene_art.setText("\n".join(lines))
+        self.scene_message_label.setText(message)
         self.scene_step += 1
 
     def finish_scene(self, *, force_open: bool = False) -> None:
@@ -747,30 +967,18 @@ class MarathonApp(QWidget):
         self.sounds.cancel()
         self.scene = None
         self.pages.setCurrentIndex(0)
-        if to_background and self.tray is not None and self.tray.isVisible():
-            self.hide()
-            self.setWindowState(Qt.WindowState.WindowNoState)
-            self.setGeometry(self.window_geometry)
-            self.notify_sleep()
+        self.showNormal()
+        self.setGeometry(self.window_geometry)
+        if to_background:
+            self.showMinimized()
         else:
-            self.showNormal()
-            self.setGeometry(self.window_geometry)
-            if to_background:
-                self.showMinimized()
-            else:
-                self.input.setFocus()
+            self.input.setFocus()
 
     def on_escape(self) -> None:
         if self.scene is not None:
             self.finish_scene()
         elif self.showing_log:
             self.toggle_log()
-
-    def notify_sleep(self) -> None:
-        message = "В фоне · Ctrl+= для возврата." if self.hotkey_handle is not None else (
-            "В фоне · дважды щёлкни по значку в трее."
-        )
-        self.tray.showMessage(APP_NAME, message)
 
     def restore_window(self) -> None:
         if self.scene is not None:
@@ -781,16 +989,6 @@ class MarathonApp(QWidget):
         self.raise_()
         self.activateWindow()
         self.input.setFocus(Qt.FocusReason.ShortcutFocusReason)
-
-    def closeEvent(self, event) -> None:
-        if self.tray is None or not self.tray.isVisible():
-            event.accept()
-            return
-        event.ignore()
-        if self.scene is not None:
-            self.finish_scene(force_open=True)
-        self.hide()
-        self.notify_sleep()
 
     def mousePressEvent(self, event) -> None:
         if (
@@ -827,14 +1025,18 @@ def main() -> int:
         QMessageBox.critical(None, APP_NAME, f"Не удалось создать папку ежедневника.\n{error}")
         return 1
 
+    restore_request = directory / "restore.request"
     lock = QLockFile(str(directory / "diary.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
-        message = (
-            "Терминал уже запущен. Верни его через Ctrl+= или значок в трее."
-            if lock.error() == QLockFile.LockError.LockFailedError
-            else "Не удалось открыть хранилище ежедневника."
-        )
+        if lock.error() == QLockFile.LockError.LockFailedError:
+            try:
+                restore_request.touch()
+                return 0
+            except OSError:
+                message = "Терминал уже запущен. Открой его через панель задач."
+        else:
+            message = "Не удалось открыть хранилище ежедневника."
         QMessageBox.information(None, APP_NAME, message)
         return 1
 
@@ -846,6 +1048,19 @@ def main() -> int:
             QMessageBox.critical(None, APP_NAME, f"Не удалось загрузить ежедневник.\n{error}")
             return 1
         window = MarathonApp(store, diary)
+        def restore_from_launch() -> None:
+            try:
+                restore_request.unlink()
+            except FileNotFoundError:
+                return
+            except OSError:
+                logging.exception("Не удалось обработать запрос на открытие окна.")
+                return
+            window.restore_window()
+
+        restore_timer = QTimer(window)
+        restore_timer.timeout.connect(restore_from_launch)
+        restore_timer.start(250)
         return app.exec()
     finally:
         lock.unlock()
