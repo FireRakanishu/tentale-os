@@ -16,3 +16,8 @@ tasks_db.txt
 config.json
 diary.json
 diary.lock
+restore.request
+.ruff_cache/
+build/
+dist/
+*.spec
