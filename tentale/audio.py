@@ -3,7 +3,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
-from .melodies import SCENE_MELODIES
+from .combo import Combo
+from .melodies import SCENE_MELODIES, reward_variants
 
 if sys.platform == "win32":
     import winsound
@@ -20,8 +21,11 @@ class SystemSounds:
         )
         self.stop_event = Event()
 
-    def play_scene(self, scene: str) -> None:
-        variants = SCENE_MELODIES[scene]
+    def play_scene(self, scene: str, combo: Combo | None = None) -> None:
+        if scene in ("victory", "checkmark"):
+            variants = reward_variants(combo or Combo(1), scene == "victory")
+        else:
+            variants = SCENE_MELODIES[scene]
         previous = self.last_melodies.get(scene)
         choices = [index for index in range(len(variants)) if index != previous]
         index = random.choice(choices) if choices else 0

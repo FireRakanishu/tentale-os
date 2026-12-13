@@ -21,3 +21,9 @@ restore.request
 build/
 dist/
 *.spec
+
+# Personal wallpapers
+/tentale/ui/dreams/*
+!/tentale/ui/dreams/clocks.png
+!/tentale/ui/dreams/meadow.png
+!/tentale/ui/dreams/courtyard.png

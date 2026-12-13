@@ -10,8 +10,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..combo import Combo
 from ..models import Diary, Task
-from .glitches import GlitchOverlay
+from .effects import AmbientEffects
+from .rewards import COMBO_COLORS
 from .theme import TITLE
 from .widgets import TaskItem, plain_label
 
@@ -53,7 +55,12 @@ class Dashboard(QWidget):
         body.addLayout(header)
 
         self.day_counter = plain_label("", "section")
-        body.addWidget(self.day_counter)
+        self.combo_counter = plain_label("", "combo")
+        self.combo_counter.setToolTip("Сколько задач выполнено с полуночи")
+        counters = QHBoxLayout()
+        counters.addWidget(self.day_counter, 1)
+        counters.addWidget(self.combo_counter)
+        body.addLayout(counters)
         self.input = QLineEdit()
         self.input.setPlaceholderText(">> Задача или +2 Задача")
         self.input.setClearButtonEnabled(True)
@@ -78,21 +85,30 @@ class Dashboard(QWidget):
         footer.addWidget(self.status, 1)
         footer.addWidget(self.undo_button)
         body.addLayout(footer)
-        self.glitch_overlay = GlitchOverlay(self)
-        self.scroll.verticalScrollBar().valueChanged.connect(self.glitch_overlay.stop)
+        self.effects = AmbientEffects(self)
+        self.input.textEdited.connect(self.effects.stop)
+        self.scroll.verticalScrollBar().valueChanged.connect(self.effects.stop)
 
     def sync_sound_button(self, enabled: bool) -> None:
+        self.effects.stop()
         self.sound_button.setText("ЗВУК" if enabled else "ТИХО")
         self.sound_button.setToolTip("Выключить звуки" if enabled else "Включить звуки")
 
     def render(self, diary: Diary, today: date, can_undo: bool) -> None:
         self.today = today
-        self.glitch_overlay.stop()
+        self.effects.stop()
         while self.tasks_layout.count():
             widget = self.tasks_layout.takeAt(0).widget()
             widget.hide()
             widget.deleteLater()
 
+        self.combo = Combo.on(diary, today)
+        self.effects.set_combo(self.combo)
+        self.combo_counter.setText(f"КОМБО ×{self.combo.count}")
+        color = COMBO_COLORS[self.combo.tier] if self.combo.count else "#84948a"
+        self.combo_counter.setStyleSheet(
+            f"color: {color}; font-weight: bold; border-left: 3px solid {color}; padding: 0 6px;"
+        )
         done, total = diary.day_progress(self.today)
         self.day_counter.setText(f"СЕГОДНЯ · {done}/{total}")
         self.log_button.setText("К ЗАДАЧАМ" if self.showing_log else "ЖУРНАЛ")

@@ -1,44 +1,19 @@
 import random
 
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QFontDatabase
-from PyQt6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtCore import QElapsedTimer, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QStackedWidget, QWidget
 
-from .art import BOOT_ART, CHECKMARK_ART, HEX_ART
+from .art import BOOT_ART, HEX_ART
 from .dashboard import Dashboard
-from .theme import SCENE_FONT_SIZE
-from .widgets import plain_label
+from .rewards import RewardView
+from .widgets import SceneView
 
 FRAME_MS = 50
-SCENE_FRAMES = {"boot": 28, "checkmark": 12, "victory": 28, "sleep": 28}
-
-
-class SceneView(QWidget):
-    def __init__(self, parent: QWidget | None = None, flags: Qt.WindowType = Qt.WindowType.Widget):
-        super().__init__(parent, flags)
-        self.setObjectName("scene")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        font.setPointSize(SCENE_FONT_SIZE)
-
-        self.art = QLabel()
-        self.art.setTextFormat(Qt.TextFormat.PlainText)
-        self.art.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.art.setFont(font)
-        self.message = plain_label("")
-        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.message.setFont(font)
-        hint = plain_label("Esc · пропустить")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.art, alignment=Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(self.message)
-        layout.addWidget(hint)
+REWARDS = ("checkmark", "victory")
 
 
 class ScenePlayer(QObject):
-    started = pyqtSignal(str)
+    started = pyqtSignal(str, object)
     finished = pyqtSignal()
     sleep_finished = pyqtSignal()
 
@@ -51,6 +26,9 @@ class ScenePlayer(QObject):
         self.sleep_overlay: SceneView | None = None
         self.scene_page = SceneView()
         self.pages.addWidget(self.scene_page)
+        self.clock = QElapsedTimer()
+        self.reward = RewardView()
+        self.pages.addWidget(self.reward)
         self.scene_timer = QTimer(self)
         self.scene_timer.setInterval(FRAME_MS)
         self.scene_timer.timeout.connect(self.update_scene)
@@ -58,11 +36,11 @@ class ScenePlayer(QObject):
     def start_scene(self, scene: str, message: str) -> None:
         if self.scene is not None:
             return
-        self.dashboard.glitch_overlay.enabled = False
-        self.dashboard.glitch_overlay.stop()
+        self.dashboard.effects.pause()
         self.scene = scene
         self.scene_message = message
         self.scene_step = 0
+        combo = self.dashboard.combo
         if scene == "sleep":
             # Use a disposable display-only window to cover the monitor without
             # changing the fullscreen state or geometry of the diary window.
@@ -81,16 +59,28 @@ class ScenePlayer(QObject):
             self.sleep_overlay.setGeometry(screen.geometry())
         else:
             self.window_geometry = self.window.geometry()
-            self.pages.setCurrentWidget(self.scene_page)
+            if scene in REWARDS:
+                self.reward.begin(combo, scene == "victory")
+                self.pages.setCurrentWidget(self.reward)
+            else:
+                self.pages.setCurrentWidget(self.scene_page)
             self.window.showFullScreen()
-        self.started.emit(scene)
+        self.clock.start()
+        self.started.emit(scene, combo)
         self.update_scene()
         if self.sleep_overlay is not None:
             self.sleep_overlay.show()
         self.scene_timer.start()
 
     def update_scene(self) -> None:
-        if self.scene_step >= SCENE_FRAMES[self.scene]:
+        if self.scene in REWARDS:
+            elapsed = self.clock.elapsed()
+            if elapsed >= self.reward.combo.reward_ms(self.reward.final):
+                self.finish_scene()
+            else:
+                self.reward.advance(elapsed)
+            return
+        if self.scene_step >= 28:
             self.finish_scene()
             return
         if self.scene == "boot":
@@ -99,17 +89,14 @@ class ScenePlayer(QObject):
             width = max(map(len, BOOT_ART))
             lines = tuple(line.center(width) for line in lines)
         else:
-            art = HEX_ART if self.scene == "sleep" else CHECKMARK_ART
+            art = HEX_ART
             width = max(map(len, art))
             lines = tuple(
                 "".join(
                     random.choice(".:+#X%") if char == "#" and random.random() < 0.1 else char
                     for char in line
                 )
-                for line in (
-                    row.strip().center(width) if self.scene == "sleep" else row.ljust(width)
-                    for row in art
-                )
+                for line in (row.strip().center(width) for row in art)
             )
             message = self.scene_message
 
@@ -134,7 +121,7 @@ class ScenePlayer(QObject):
             self.pages.setCurrentWidget(self.dashboard)
             self.window.showNormal()
             self.window.setGeometry(self.window_geometry)
-        self.dashboard.glitch_overlay.enabled = True
+        self.dashboard.effects.resume()
         if was_sleep and not force_open:
             self.sleep_finished.emit()
         else:

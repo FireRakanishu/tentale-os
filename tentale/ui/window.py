@@ -158,11 +158,12 @@ class MarathonApp(QWidget):
         self.set_status("Задача выполнена.")
         self.render_tasks()
         if completion is Completion.DAY:
-            self.scenes.start_scene("victory", art.VICTORY_MESSAGE)
+            self.scenes.start_scene("victory", "")
         else:
             self.scenes.start_scene("checkmark", "")
 
     def undo_completion(self) -> None:
+        self.refresh_day()
         try:
             self.service.undo()
         except (ValueError, OSError) as error:
