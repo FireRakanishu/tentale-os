@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..models import Task
+from .matrix import MatrixView
 from .theme import SCENE_FONT_SIZE
 
 
@@ -44,19 +45,19 @@ class SceneView(QWidget):
         self.setObjectName("scene")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setSpacing(2)
+        layout.addStretch(1)
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         font.setPointSize(SCENE_FONT_SIZE)
 
-        self.art = QLabel()
-        self.art.setTextFormat(Qt.TextFormat.PlainText)
-        self.art.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.art = MatrixView()
         self.art.setFont(font)
         self.message = plain_label("")
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.message.setFont(font)
         hint = plain_label("Esc · пропустить")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.art, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.art, 16)
         layout.addWidget(self.message)
         layout.addWidget(hint)
+        layout.addStretch(1)

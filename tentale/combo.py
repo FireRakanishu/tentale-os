@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass
 from datetime import date
+from functools import cached_property
 
 from .models import Diary
 
+PENDULUM_MS = (1070, 1350, 1930, 2740, 4140, 6040)
 MILESTONES = (1, 3, 5, 8, 10)
 MAX_POWER = MILESTONES[-1]
 INTERVAL_MS = (2000, 4000)
@@ -38,5 +40,24 @@ class Combo:
     def dream_ms(self) -> int:
         return DREAM_MS + self.power * 140
 
+    @property
+    def sound_level(self) -> int:
+        return min(self.count, len(PENDULUM_MS))
+
+    @cached_property
+    def beats(self) -> tuple[int, ...]:
+        """Моменты ударов в миллисекундах для звука и ASCII-кадров."""
+        if not self.count:
+            return ()
+        if self.count == 1:
+            return (90,)
+        # Сжатие интервалов к концу волны. Оставляем время на затухание.
+        span = PENDULUM_MS[self.sound_level - 1] - 790
+        steps = self.count - 1
+        return tuple(390 + round(span * (1.25 - 0.25 * i / steps) * i / steps)
+                     for i in range(self.count))
+
     def reward_ms(self, final: bool) -> int:
-        return 1100 + self.tier * 100 + (450 if final else 0)
+        if not self.count:
+            return 1450 if final else 1130
+        return self.beats[0] + PENDULUM_MS[self.sound_level - 1] + (400 if final else 80)

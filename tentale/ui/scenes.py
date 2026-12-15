@@ -1,5 +1,3 @@
-import random
-
 from PyQt6.QtCore import QElapsedTimer, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QStackedWidget, QWidget
 
@@ -8,7 +6,7 @@ from .dashboard import Dashboard
 from .rewards import RewardView
 from .widgets import SceneView
 
-FRAME_MS = 50
+FRAME_MS = 30
 REWARDS = ("checkmark", "victory")
 
 
@@ -39,7 +37,6 @@ class ScenePlayer(QObject):
         self.dashboard.effects.pause()
         self.scene = scene
         self.scene_message = message
-        self.scene_step = 0
         combo = self.dashboard.combo
         if scene == "sleep":
             # Use a disposable display-only window to cover the monitor without
@@ -65,6 +62,9 @@ class ScenePlayer(QObject):
             else:
                 self.pages.setCurrentWidget(self.scene_page)
             self.window.showFullScreen()
+        if scene not in REWARDS:
+            view = self.sleep_overlay if self.sleep_overlay is not None else self.scene_page
+            view.art.reset()
         self.clock.start()
         self.started.emit(scene, combo)
         self.update_scene()
@@ -80,30 +80,19 @@ class ScenePlayer(QObject):
             else:
                 self.reward.advance(elapsed)
             return
-        if self.scene_step >= 28:
+        ms = self.clock.elapsed()
+        boot = self.scene == "boot"
+        if ms >= (2050 if boot else 1400):
             self.finish_scene()
             return
-        if self.scene == "boot":
-            lines = BOOT_ART[: min(len(BOOT_ART), self.scene_step // 5 + 1)]
-            message = self.scene_message if self.scene_step >= 15 else ""
-            width = max(map(len, BOOT_ART))
-            lines = tuple(line.center(width) for line in lines)
-        else:
-            art = HEX_ART
-            width = max(map(len, art))
-            lines = tuple(
-                "".join(
-                    random.choice(".:+#X%") if char == "#" and random.random() < 0.1 else char
-                    for char in line
-                )
-                for line in (row.strip().center(width) for row in art)
-            )
-            message = self.scene_message
-
         view = self.sleep_overlay if self.sleep_overlay is not None else self.scene_page
-        view.art.setText("\n".join(lines))
-        view.message.setText(message)
-        self.scene_step += 1
+        view.art.frame(
+            BOOT_ART if boot else HEX_ART,
+            ms,
+            1150 if boot else 740,
+            dissolve=0 if boot else max(0, (ms - 1180) / 220),
+        )
+        view.message.setText(self.scene_message if ms >= (850 if boot else 510) else " ")
 
     def finish_scene(self, *, force_open: bool = False) -> None:
         if self.scene is None:

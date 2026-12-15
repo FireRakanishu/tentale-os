@@ -1,11 +1,12 @@
 """ASCII-галочка и подписи комбо для обычной задачи и финала дня."""
 
 import random
+from bisect import bisect_right
 
 from PyQt6.QtCore import Qt
 
 from ..combo import Combo
-from .art import CHECKMARK_ART
+from .matrix import STAMPS
 from .widgets import SceneView, plain_label
 
 COMBO_COLORS = ("#61ff8c", "#59f7ff", "#da97ff", "#ff74aa", "#ffdf67")
@@ -28,31 +29,26 @@ class RewardView(SceneView):
         self.counter = plain_label("")
         self.counter.setFont(self.art.font())
         self.counter.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.layout().insertWidget(1, self.counter)
+        self.layout().insertWidget(2, self.counter)
 
     def begin(self, combo: Combo, final: bool):
         self.combo = combo
         self.final = final
         phrases = FINISH if final else CHEERS[combo.tier]
         self.caption = random.choice([s for s in phrases if s != self.caption])
-        self.counter.setText(f"КОМБО ×{combo.count}")
-        self.counter.setStyleSheet(
-            f"QLabel {{ color: {COMBO_COLORS[combo.tier]}; font-weight: bold; }}"
-        )
-        self.message.setText(self.caption)
+        self.art.reset()
+        self.hit = -1
         self.advance(0)
 
     def advance(self, ms: int):
-        # На первом и последних кадрах оставляем чистый рисунок.
-        shimmer = 0 < ms < self.combo.reward_ms(self.final) - 200
-        width = max(map(len, CHECKMARK_ART))
-        lines = []
-        for row in CHECKMARK_ART:
-            line = row.ljust(width)
-            if shimmer:
-                line = "".join(
-                    random.choice(".:+#X%") if char == "#" and random.random() < 0.1 else char
-                    for char in line
-                )
-            lines.append(line)
-        self.art.setText("\n".join(lines))
+        times = self.combo.beats
+        hit = bisect_right(times, ms)
+        if hit != self.hit:
+            self.hit = hit
+            color = COMBO_COLORS[Combo(hit).tier]
+            self.counter.setText(f"КОМБО ×{hit}" if hit else "[ ... ]")
+            self.counter.setStyleSheet(f"QLabel {{ color: {color}; font-weight: bold; }}")
+            self.message.setText(self.caption if hit == self.combo.count else " ")
+        age = ms - times[hit - 1] if hit else 1000
+        pulse = max(0, 1 - age / 120) ** 2
+        self.art.frame(STAMPS(min(25, max(1, hit))), ms, times[0], max(1, hit), pulse)

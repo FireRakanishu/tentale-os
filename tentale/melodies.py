@@ -1,6 +1,6 @@
-"""Мелодии терминала и партитуры наград для winsound.Beep."""
+"""Мелодии терминала и аккорды счётчика для winsound.PlaySound."""
 
-from .combo import MILESTONES, Combo
+from .combo import Combo
 
 # Пары (частота в Гц, длительность в мс).
 SCENE_MELODIES = {
@@ -13,40 +13,21 @@ SCENE_MELODIES = {
     ),
 }
 
-# Ступени в полутонах от основной ноты. Каждая строка — отдельный уровень.
-# Короткий разбег, акцент на галочке и всё более длинный ответ.
-SCORES = (
-    ((0, 68), (4, 68), (7, 72), (12, 185)),
-    ((0, 55), (4, 55), (7, 50), (11, 55), (14, 117), (12, 175)),
-    ((-12, 66), (0, 48), (7, 48), (12, 62), (16, 104), (12, 60), (19, 169)),
-    ((-12, 64), (0, 44), (4, 44), (7, 44), (12, 86), (16, 48), (19, 115), (14, 52), (16, 172)),
-    (
-        (-12, 62),
-        (-5, 58),
-        (0, 46),
-        (7, 46),
-        (12, 90),
-        (7, 48),
-        (12, 48),
-        (16, 94),
-        (19, 120),
-        (16, 46),
-        (19, 46),
-        (24, 178),
-    ),
+# Восходящее арпеджио, затем возврат через соседние ступени.
+MOTIFS = (
+    (392, 494, 587, 740, 880, 587, 494, 740, 587, 784),
+    (440, 523, 659, 784, 988, 659, 523, 784, 659, 880),
+    (349, 440, 523, 659, 784, 523, 440, 659, 523, 698),
 )
-FINALE = ((7, 72), (12, 72), (16, 72), (19, 105), (24, 242))
 
 
 def reward_variants(combo: Combo, final: bool):
-    score = SCORES[combo.tier]
-    # Внутри одного уровня тональность поднимается с каждой задачей.
-    step = (combo.count - MILESTONES[combo.tier]) % 3
     variants = []
-    for key, pickup in ((0, ()), (2, ((-5, 45),)), (-2, ((-12, 38), (-5, 40)))):
-        root = 392 * 2 ** ((key + step) / 12)
-        notes = pickup + score
-        if final:
-            notes = notes[:-1] + ((score[-1][0], 95),) + FINALE
-        variants.append(tuple((round(root * 2 ** (note / 12)), ms) for note, ms in notes))
+    for motif in MOTIFS:
+        score = []
+        for i, start in enumerate(combo.beats):
+            last = i == combo.count - 1
+            length = (820 if final else 510) if last else combo.beats[i + 1] - start
+            score.append((motif[i % len(motif)], length))
+        variants.append(tuple(score))
     return tuple(variants)

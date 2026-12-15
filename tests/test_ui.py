@@ -94,10 +94,11 @@ class WindowTests(unittest.TestCase):
             overlay = self.player.sleep_overlay
             self.assertTrue(overlay.isWindow())
             self.assertEqual(overlay.geometry(), self.window.screen().geometry())
+            QTest.qWait(820)
             self.assertIn("_", overlay.art.text())
             self.assertTrue(overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput)
             self.assertEqual(self.window.geometry(), before)
-            QTest.qWait(1600)
+            QTest.qWait(800)
             self.assertTrue(sip.isdeleted(overlay))
             self.assertTrue(self.window.isHidden())
             self.assertTrue(self.window.desktop.tray.isVisible())
@@ -289,26 +290,40 @@ class WindowTests(unittest.TestCase):
 
     def test_ascii_checkmark_for_all_tiers_and_final(self):
         from tentale.combo import Combo
-        from tentale.ui.art import CHECKMARK_ART
+        from tentale.ui.art import checkmark
 
         reward = self.player.reward
-        self.assertEqual(len(CHECKMARK_ART), 9)
-        for count in (1, 3, 5, 8, 10, 11):
+        for count in (1, 2, 3, 5, 8, 10, 11, 26):
             for final in (False, True):
                 combo = Combo(count)
                 reward.begin(combo, final)
-                for ms in (0, 350, combo.reward_ms(final) - 50):
-                    reward.advance(ms)
-                    rows = tuple(line.rstrip() for line in reward.art.text().splitlines())
-                    if ms == 350:
-                        self.assertEqual(
-                            tuple("".join("#" if c != " " else c for c in row) for row in rows),
-                            CHECKMARK_ART,
-                        )
-                    else:
-                        self.assertEqual(rows, CHECKMARK_ART)
-                self.assertEqual(reward.counter.text(), f"КОМБО ×{count}")
+                initial = reward.art.text()
+                reward.advance(150)
+                self.assertNotEqual(initial, reward.art.text())
+                for hit, time in enumerate(combo.beats, 1):
+                    reward.advance(time - 1)
+                    self.assertEqual(reward.hit, hit - 1)
+                    reward.advance(time)
+                    self.assertEqual(reward.hit, hit)
+                    self.assertEqual(reward.art.pulse, 1.0)
+                    self.assertEqual(reward.counter.text(), f"КОМБО ×{hit}")
+                reward.advance(combo.reward_ms(final) - 50)
+                self.assertEqual(reward.art.text().splitlines(), list(checkmark(count)))
                 self.assertTrue(reward.message.text())
+
+    def test_boot_and_sleep_matrix(self):
+        from tentale.ui.art import BOOT_ART, HEX_ART
+
+        for name, art, time in (("boot", BOOT_ART, 1160), ("sleep", HEX_ART, 810)):
+            self.player.start_scene(name, "Проверка")
+            view = self.player.sleep_overlay or self.player.scene_page
+            initial = view.art.text()
+            QTest.qWait(time + 50)
+            self.assertNotEqual(initial, view.art.text())
+            self.assertEqual(view.art.text().splitlines(), list(art))
+            self.window.restore_window()
+            self.assertIsNone(self.player.scene)
+            self.assertTrue(self.view.effects.timer.isActive())
 
     def test_external_gallery(self):
         from PyQt6.QtGui import QColor, QImage
