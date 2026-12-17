@@ -44,7 +44,8 @@ class MarathonApp(QWidget):
         self.resize(*theme.WINDOW_SIZE)
         self.setMinimumSize(*theme.MINIMUM_SIZE)
 
-        self.dashboard = Dashboard()
+        self.dashboard = Dashboard(service)
+        self.dashboard.goals.changed.connect(self.render_tasks)
         self.dashboard.sync_sound_button(self.sounds.enabled)
         pages = QStackedWidget(self)
         pages.addWidget(self.dashboard)
@@ -52,7 +53,7 @@ class MarathonApp(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(pages)
         self.scenes = ScenePlayer(self, pages, self.dashboard)
-        self.scenes.started.connect(self.sounds.play_scene)
+        self.scenes.started.connect(self.play_scene)
         self.scenes.finished.connect(self.sounds.cancel)
         self.scenes.sleep_finished.connect(self.enter_background)
         self.desktop = DesktopIntegration(self)
@@ -77,10 +78,15 @@ class MarathonApp(QWidget):
         self.refresh_timer.timeout.connect(self.check_day_and_reminders)
         self.refresh_timer.start(30_000)
         self.render_tasks()
-        self.dashboard.input.setFocus()
+        self.dashboard.focus_current()
         QApplication.instance().aboutToQuit.connect(self.desktop.cleanup)
         QApplication.instance().aboutToQuit.connect(self.sounds.close)
         QTimer.singleShot(350, self.start_boot_scene)
+
+    def play_scene(self, scene, combo):
+        sample = self.sounds.play_scene(scene, combo)
+        if sample is not None:
+            self.scenes.reward.follow_sample(sample)
 
     def set_status(self, message: str) -> None:
         self.dashboard.status.setText(message)
@@ -110,10 +116,13 @@ class MarathonApp(QWidget):
         self.render_tasks()
 
     def toggle_log(self) -> None:
+        if self.dashboard.goals_tab.isChecked():
+            self.dashboard.switch_tab(False)
+            self.dashboard.showing_log = False
         self.dashboard.showing_log = not self.dashboard.showing_log
         self.render_tasks()
         self.dashboard.scroll.verticalScrollBar().setValue(0)
-        self.dashboard.input.setFocus()
+        self.dashboard.focus_current()
 
     def submit_input(self) -> None:
         raw = self.dashboard.input.text().strip()
@@ -142,7 +151,7 @@ class MarathonApp(QWidget):
         self.last_activity = monotonic()
         self.set_status(f"Добавлено · {result.due_date:%d.%m.%Y}")
         self.render_tasks()
-        self.dashboard.input.setFocus()
+        self.dashboard.focus_current()
 
     def complete_task(self, task_id: str) -> None:
         if self.scenes.scene is not None:
@@ -172,7 +181,7 @@ class MarathonApp(QWidget):
         self.last_activity = monotonic()
         self.set_status("Задача возвращена в список.")
         self.render_tasks()
-        self.dashboard.input.setFocus()
+        self.dashboard.focus_current()
 
     def refresh_day(self) -> None:
         today = date.today()
@@ -194,7 +203,7 @@ class MarathonApp(QWidget):
         self.last_activity = monotonic()
 
     def start_boot_scene(self) -> None:
-        if self.scenes.scene is not None or not self.isVisible() or self.isMinimized():
+        if self.scenes.scene is not None or not self.isVisible() or self.isMinimized() or QApplication.activeModalWidget():
             return
         today = date.today()
         try:
@@ -215,6 +224,8 @@ class MarathonApp(QWidget):
     def on_escape(self) -> None:
         if self.scenes.scene is not None:
             self.scenes.finish_scene()
+        elif self.dashboard.goals_tab.isChecked():
+            self.dashboard.switch_tab(False)
         elif self.dashboard.showing_log:
             self.toggle_log()
 
@@ -226,7 +237,7 @@ class MarathonApp(QWidget):
             self.showNormal()
         self.raise_()
         self.activateWindow()
-        self.dashboard.input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.dashboard.focus_current()
 
     def mousePressEvent(self, event) -> None:
         if (

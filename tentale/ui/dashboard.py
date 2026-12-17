@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 from ..combo import Combo
 from ..models import Diary, Task
 from .effects import AmbientEffects
+from .goals import Goals
 from .rewards import COMBO_COLORS
 from .theme import TITLE
 from .widgets import TaskItem, plain_label
@@ -31,7 +32,7 @@ class Dashboard(QWidget):
     complete_requested = pyqtSignal(str)
     future_requested = pyqtSignal()
 
-    def __init__(self):
+    def __init__(self, service):
         super().__init__()
         self.setObjectName("dashboard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -53,6 +54,17 @@ class Dashboard(QWidget):
         self.sleep_button.setToolTip("/sleep")
         header.addWidget(self.sleep_button)
         body.addLayout(header)
+
+        tabs = QHBoxLayout()
+        self.diary_tab = QPushButton("ЕЖЕДНЕВНИК")
+        self.goals_tab = QPushButton("ГЛОБАЛЬНЫЕ ЦЕЛИ")
+        for button in (self.diary_tab, self.goals_tab):
+            button.setCheckable(True)
+            tabs.addWidget(button, 1)
+        self.diary_tab.setChecked(True)
+        body.addLayout(tabs)
+        self.diary_tab.clicked.connect(lambda: self.switch_tab(False))
+        self.goals_tab.clicked.connect(lambda: self.switch_tab(True))
 
         self.day_counter = plain_label("", "section")
         self.combo_counter = plain_label("", "combo")
@@ -77,6 +89,12 @@ class Dashboard(QWidget):
         self.scroll.setWidget(self.list_widget)
         body.addWidget(self.scroll, 1)
 
+        self.goals = Goals(service)
+        self.goals.hide()
+        body.addWidget(self.goals, 1)
+        self.goals.error.connect(lambda message: self.status.setText(message))
+        self.goals.completed.connect(self.complete_requested)
+
         footer = QHBoxLayout()
         self.status = plain_label("", "status")
         self.undo_button = QPushButton("ОТМЕНИТЬ")
@@ -89,6 +107,28 @@ class Dashboard(QWidget):
         self.input.textEdited.connect(self.effects.stop)
         self.scroll.verticalScrollBar().valueChanged.connect(self.effects.stop)
 
+    def switch_tab(self, goals):
+        self.diary_tab.setChecked(not goals)
+        self.goals_tab.setChecked(goals)
+        self.status.clear()
+        self.log_button.setText("К ЗАДАЧАМ" if self.showing_log and not goals else "ЖУРНАЛ")
+        self.input.setVisible(not goals)
+        self.scroll.setVisible(not goals)
+        self.goals.setVisible(goals)
+        if goals:
+            self.effects.pause()
+            self.goals.render()
+            self.goals.create.setFocus()
+        else:
+            self.effects.resume()
+            self.input.setFocus()
+
+    def focus_current(self):
+        if self.goals_tab.isChecked():
+            self.goals.create.setFocus()
+        else:
+            self.input.setFocus()
+
     def sync_sound_button(self, enabled: bool) -> None:
         self.effects.stop()
         self.sound_button.setText("ЗВУК" if enabled else "ТИХО")
@@ -96,6 +136,12 @@ class Dashboard(QWidget):
 
     def render(self, diary: Diary, today: date, can_undo: bool) -> None:
         self.today = today
+        self.links = {}
+        for goal in diary.goals:
+            for task_id in goal.task_ids:
+                self.links.setdefault(task_id, []).append(goal)
+        if self.goals_tab.isChecked():
+            self.goals.render()
         self.effects.stop()
         while self.tasks_layout.count():
             widget = self.tasks_layout.takeAt(0).widget()
@@ -111,7 +157,7 @@ class Dashboard(QWidget):
         )
         done, total = diary.day_progress(self.today)
         self.day_counter.setText(f"СЕГОДНЯ · {done}/{total}")
-        self.log_button.setText("К ЗАДАЧАМ" if self.showing_log else "ЖУРНАЛ")
+        self.log_button.setText("К ЗАДАЧАМ" if self.showing_log and not self.goals_tab.isChecked() else "ЖУРНАЛ")
         self.undo_button.setVisible(can_undo)
         if self.showing_log:
             self.render_log(diary.history())
@@ -130,7 +176,7 @@ class Dashboard(QWidget):
         if not due_today:
             self.tasks_layout.addWidget(plain_label("На сегодня задач нет."))
         for task in due_today:
-            self.tasks_layout.addWidget(TaskItem(task, self.complete_requested.emit))
+            self.add_task_row(task)
 
         if future:
             arrow = "▾" if self.future_open else "▸"
@@ -139,6 +185,21 @@ class Dashboard(QWidget):
             self.tasks_layout.addWidget(future_button)
             if self.future_open:
                 self.render_by_date(future)
+
+    def add_task_row(self, task, prefix=""):
+        item = TaskItem(task, self.complete_requested.emit)
+        if prefix:
+            item.label.setText(prefix + task.text.upper())
+            item.button.hide()
+        links = self.links.get(task.id, [])
+        link = QPushButton(links[0].icon.replace("&", "&&") if links else "Цель")
+        if links:
+            link.setStyleSheet(f"color:{links[0].color}")
+        link.setAccessibleName(f"Цели задачи {task.text}")
+        link.setToolTip("Выбрать цели" + "".join(f"\n{g.icon} {g.title}" for g in links))
+        link.clicked.connect(lambda: self.goals.assign_task(task))
+        item.layout().insertWidget(1, link)
+        self.tasks_layout.addWidget(item)
 
     def add_section(self, text: str) -> None:
         self.tasks_layout.addWidget(plain_label(text, "section"))
@@ -149,7 +210,7 @@ class Dashboard(QWidget):
             if task.due_date != previous:
                 self.add_section(day_label(task.due_date, self.today))
                 previous = task.due_date
-            self.tasks_layout.addWidget(TaskItem(task, self.complete_requested.emit))
+            self.add_task_row(task)
 
     def render_log(self, log: list[Task]) -> None:
         self.add_section("ВЫПОЛНЕНО")
@@ -167,4 +228,4 @@ class Dashboard(QWidget):
                 )
                 self.add_section(label)
                 previous = completed_day
-            self.tasks_layout.addWidget(plain_label(f"{timestamp:%H:%M}  ✓  {task.text.upper()}"))
+            self.add_task_row(task, f"{timestamp:%H:%M}  ✓  ")

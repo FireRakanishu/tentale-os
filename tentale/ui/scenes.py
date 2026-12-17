@@ -110,8 +110,9 @@ class ScenePlayer(QObject):
             self.pages.setCurrentWidget(self.dashboard)
             self.window.showNormal()
             self.window.setGeometry(self.window_geometry)
-        self.dashboard.effects.resume()
+        if not self.dashboard.goals_tab.isChecked():
+            self.dashboard.effects.resume()
         if was_sleep and not force_open:
             self.sleep_finished.emit()
         else:
-            self.dashboard.input.setFocus()
+            self.dashboard.focus_current()

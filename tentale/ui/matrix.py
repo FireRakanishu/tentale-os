@@ -33,9 +33,10 @@ class MatrixView(QWidget):
         self.seeds = [random.randrange(65536) for _ in range(COLS * ROWS)]
         self.phase = [random.random() * 0.32 for _ in range(COLS)]
 
-    def frame(self, target, ms, reveal_ms, level=0, pulse=0.0, dissolve=0.0):
+    def frame(self, target, ms, reveal_ms, level=0, pulse=0.0, dissolve=0.0, pan=0.0):
         self.level = level
         self.pulse = pulse
+        self.pan = pan
         tick = ms // 46
         cells, lines = [], []
         progress = ms / reveal_ms
@@ -85,7 +86,8 @@ class MatrixView(QWidget):
         with QPainter(self) as p:
             side = min(self.width() - 6, self.height() - 6, 760)
             p.translate(self.width() / 2, self.height() / 2)
-            scale = side / 710 * (1 + 0.044 * kick)
+            p.translate(side * self.pan * 0.045, 0)
+            scale = side / 730 * (1 + 0.083 * kick) if self.level else side / 710
             p.scale(scale, scale)
             p.setFont(self.mono)
             for x, y, ch, tone in self.cells:

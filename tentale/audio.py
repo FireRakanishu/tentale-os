@@ -25,7 +25,7 @@ class SystemSounds:
         self.stop_event = Event()
         self.playing_wave = Event()
 
-    def play_scene(self, scene: str, combo: Combo | None = None) -> None:
+    def play_scene(self, scene: str, combo: Combo | None = None) -> Path | None:
         delay = 0
         sample = None
         if scene in ("victory", "checkmark"):
@@ -47,6 +47,7 @@ class SystemSounds:
             self.play(variants[index], delay, sample)
         else:
             self.play(variants[index])
+        return sample
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled

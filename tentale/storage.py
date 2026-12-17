@@ -1,11 +1,12 @@
 import json
 import os
 import tempfile
+from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .models import Diary, Task
+from .models import Diary, Goal, Step, Task
 
 
 def task_from_json(row: dict) -> Task:
@@ -33,6 +34,14 @@ def task_to_json(task: Task) -> dict:
     }
 
 
+def goal_from_json(row: dict) -> Goal:
+    return Goal(
+        row["id"], row["title"], row["icon"], row["color"],
+        tuple(Step(**step) for step in row["steps"]),
+        tuple(row["task_ids"]),
+    )
+
+
 class DiaryStore:
     def __init__(self, path: Path):
         self.path = path
@@ -41,7 +50,7 @@ class DiaryStore:
     def load(self, legacy_dirs: tuple[Path, ...]) -> Diary:
         if self.path.exists():
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("version") != 1:
+            if not isinstance(data, dict) or data.get("version") not in (1, 2):
                 raise ValueError("Неподдерживаемый формат ежедневника.")
             tasks = tuple(task_from_json(row) for row in data["tasks"])
             if len({task.id for task in tasks}) != len(tasks):
@@ -53,6 +62,7 @@ class DiaryStore:
                 tasks,
                 date.fromisoformat(last_boot) if last_boot is not None else None,
                 data["sound_enabled"],
+                tuple(goal_from_json(row) for row in data["goals"]) if data["version"] == 2 else (),
             )
         return self.import_legacy(legacy_dirs)
 
@@ -97,7 +107,8 @@ class DiaryStore:
 
     def save(self, diary: Diary) -> None:
         payload = {
-            "version": 1,
+            "version": 2,
+            "goals": [asdict(goal) for goal in diary.goals],
             "tasks": [task_to_json(task) for task in diary.tasks],
             "last_boot": diary.last_boot.isoformat() if diary.last_boot else None,
             "sound_enabled": diary.sound_enabled,

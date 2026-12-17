@@ -10,7 +10,7 @@ BACKGROUND = "#0f0f0f"
 TASK_BACKGROUND = "#191c19"
 
 STYLE = """
-QWidget#terminal, QWidget#dashboard { background: @BACKGROUND; }
+QDialog, QWidget#terminal, QWidget#dashboard { background: @BACKGROUND; }
 QWidget#dashboard { border: 1px solid #333; }
 QLabel { color: #d7ddd7; }
 QLabel#title { color: #4dff72; font-weight: bold; }
@@ -29,6 +29,7 @@ QPushButton {
     border-radius: 3px; padding: 4px 8px;
 }
 QPushButton:hover, QPushButton:focus { border-color: #68a972; }
+QPushButton:checked { background:#10321a; color:#75ff94; border-color:#42955d; }
 QPushButton#complete { background: #10321a; color: #75ff94; font-weight: bold; }
 QWidget#scene { background: #030703; }
 QWidget#scene QLabel { color: #4dff72; padding: 6px; }
