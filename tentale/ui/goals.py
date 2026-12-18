@@ -191,8 +191,9 @@ class GoalCard(QFrame):
         head.addWidget(self.remove)
         self.body.addLayout(head)
         done = sum(step.done for step in goal.steps)
-        done += sum(tasks[key].completed_at is not None for key in goal.task_ids)
-        total = len(goal.steps) + len(goal.task_ids)
+        active = [tasks[key] for key in goal.task_ids if not tasks[key].archived]
+        done += sum(task.completed_at is not None for task in active)
+        total = len(goal.steps) + len(active)
         filled = round(14 * done / total) if total else 0
         progress = plain_label(f"[{'#' * filled}{'.' * (14-filled)}]  {done}/{total}")
         progress.setStyleSheet(f"color:{goal.color}")
@@ -255,7 +256,7 @@ class Goals(QWidget):
     def edit_goal(self, goal=None):
         if GoalEditor(self.window(), self.service, goal).run():
             self.changed.emit()
-            if goal is None:
+            if goal is None and self.isVisible() and self.cards.count():
                 self.scroll.ensureWidgetVisible(self.cards.itemAt(self.cards.count()-1).widget())
 
     def delete_goal(self, goal):
@@ -286,8 +287,8 @@ class Goals(QWidget):
         if not diary.tasks:
             self.error.emit("Сначала добавь задачу в ежедневнике.")
             return
-        choices = [(t.id, f"{'✓' if t.completed_at else '·'} {t.due_date:%d.%m.%y}  {t.text}")
-                   for t in diary.pending() + diary.history()]
+        choices = [(t.id, f"{'✓' if t.completed_at else '·'} {t.date_label}  {t.text}")
+                   for t in diary.pending() + diary.history() + [t for t in diary.tasks if t.archived and t.id in goal.task_ids]]
         picker = LinkPicker(
             self, "Задачи из ежедневника", choices, goal.task_ids,
             lambda ids: self.service.save_goal(replace(goal, task_ids=ids)),
@@ -359,7 +360,7 @@ class Goals(QWidget):
         card.body.addWidget(action("Связать с ежедневником", lambda: self.choose_tasks(goal)))
         for key in goal.task_ids:
             task = tasks[key]
-            complete = None if task.completed_at else lambda k=key: self.completed.emit(k)
-            card.add_item(f"{task.due_date:%d.%m.%y}  {task.text}", bool(task.completed_at),
+            complete = None if task.completed_at or task.archived else lambda k=key: self.completed.emit(k)
+            card.add_item(f"{task.date_label}  {task.text}", bool(task.completed_at),
                           complete, lambda k=key: save(goal.link(k, False)), "Отвязать от цели")
         return card

@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tentale.commands import Command, parse_input
-from tentale.models import Diary
+from tentale.models import Diary, Goal
 from tentale.service import Completion, DiaryService
 from tentale.storage import DiaryStore
 
@@ -53,8 +53,9 @@ class DiaryTests(TestCase):
         future = parse_input("+1 Завтра", self.today)
         self.service.add(overdue)
         self.service.add(future)
-        self.assertIn("Вчера", self.service.reminder(self.today))
-        self.assertEqual(self.service.complete(overdue.id, self.now), Completion.DAY)
+        self.assertIsNone(self.service.reminder(self.today))
+        self.assertEqual(self.service.diary.day_progress(self.today), (0, 0))
+        self.assertEqual(self.service.complete(overdue.id, self.now), Completion.TASK)
         self.assertEqual(self.service.complete(future.id, self.now), Completion.TASK)
 
     def test_failed_write_preserves_state_and_undo(self):
@@ -96,3 +97,27 @@ class DiaryTests(TestCase):
         self.assertEqual(diary.tasks[0].text, "Проверить API | V2")
         self.assertEqual(len(self.store.import_warnings), 1)
         self.assertEqual(self.store.load((self.root,)), diary)
+
+    def test_review_and_replanning(self):
+        old = parse_input("Старое дело", self.today - timedelta(days=1))
+        task = parse_input("Сегодня", self.today)
+        self.service.add(old)
+        self.service.add(task)
+        self.service.save_goal(Goal("g", "Цель", task_ids=(old.id,)))
+        self.assertEqual(self.service.diary.day_progress(self.today), (0, 1))
+        self.assertEqual(self.service.complete(task.id, self.now), Completion.DAY)
+        self.service.replan(old.id, self.today)
+        self.assertEqual(self.service.diary.day_progress(self.today), (1, 2))
+        self.service.replan(old.id, None)
+        self.assertEqual(self.service.diary.day_progress(self.today), (1, 1))
+        self.assertIsNone(self.service.reminder(self.today))
+        self.service.replan(old.id, None, archived=True)
+        self.assertEqual(self.store.load(()), self.service.diary)
+        self.assertEqual(self.service.diary.pending(), [])
+        with self.assertRaises(ValueError):
+            self.service.complete(old.id, self.now)
+        self.assertEqual(self.service.diary.goals[0].task_ids, (old.id,))
+        self.service.replan(old.id, self.today + timedelta(days=1))
+        self.assertEqual(self.service.diary.pending()[0].id, old.id)
+        self.assertFalse(self.service.diary.pending()[0].archived)
+        self.assertEqual(self.store.load(()), self.service.diary)

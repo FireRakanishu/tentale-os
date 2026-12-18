@@ -14,6 +14,7 @@ from ..combo import Combo
 from ..models import Diary, Task
 from .effects import AmbientEffects
 from .goals import Goals
+from .planning import PlanEditor
 from .rewards import COMBO_COLORS
 from .theme import TITLE
 from .widgets import TaskItem, plain_label
@@ -31,6 +32,7 @@ def day_label(due_date: date, today: date) -> str:
 class Dashboard(QWidget):
     complete_requested = pyqtSignal(str)
     future_requested = pyqtSignal()
+    plan_changed = pyqtSignal()
 
     def __init__(self, service):
         super().__init__()
@@ -38,6 +40,8 @@ class Dashboard(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.showing_log = False
         self.future_open = False
+        self.open_sections = set()
+        self.service = service
         body = QVBoxLayout(self)
         body.setContentsMargins(10, 10, 10, 10)
         body.setSpacing(8)
@@ -135,6 +139,8 @@ class Dashboard(QWidget):
         self.sound_button.setToolTip("Выключить звуки" if enabled else "Включить звуки")
 
     def render(self, diary: Diary, today: date, can_undo: bool) -> None:
+        if getattr(self, "today", None) != today:
+            self.open_sections.clear()
         self.today = today
         self.links = {}
         for goal in diary.goals:
@@ -164,13 +170,11 @@ class Dashboard(QWidget):
             return
 
         pending = diary.pending()
-        overdue = [task for task in pending if task.due_date < self.today]
+        overdue = [task for task in pending if task.due_date is not None and task.due_date < self.today]
         due_today = [task for task in pending if task.due_date == self.today]
-        future = [task for task in pending if task.due_date > self.today]
-
-        if overdue:
-            self.add_section("ПРОСРОЧЕНО")
-            self.render_by_date(overdue)
+        future = [task for task in pending if task.due_date is not None and task.due_date > self.today]
+        someday = [task for task in pending if task.due_date is None]
+        released = [task for task in diary.tasks if task.archived]
 
         self.add_section("СЕГОДНЯ")
         if not due_today:
@@ -186,11 +190,46 @@ class Dashboard(QWidget):
             if self.future_open:
                 self.render_by_date(future)
 
+        self.add_folded_section("НА ПЕРЕСМОТР", overdue)
+        self.add_folded_section("БЕЗ СРОКА", someday)
+        self.add_folded_section("ОТПУЩЕНО", released)
+
+    def add_folded_section(self, title, tasks):
+        if not tasks:
+            return
+        opened = title in self.open_sections
+        button = QPushButton(f"{'▾' if opened else '▸'} {title}")
+        button.clicked.connect(lambda: self.toggle_section(title))
+        self.tasks_layout.addWidget(button)
+        if opened:
+            for task in tasks:
+                self.add_task_row(task)
+
+    def toggle_section(self, title):
+        self.open_sections.symmetric_difference_update({title})
+        self.render(self.service.diary, self.today, self.service.can_undo)
+
+    def edit_plan(self, task):
+        self.effects.pause()
+        try:
+            if PlanEditor(self.window(), self.service, task).run():
+                self.plan_changed.emit()
+        finally:
+            self.effects.resume()
+
     def add_task_row(self, task, prefix=""):
         item = TaskItem(task, self.complete_requested.emit)
         if prefix:
             item.label.setText(prefix + task.text.upper())
             item.button.hide()
+        elif task.archived:
+            item.button.hide()
+        if not prefix:
+            item.label.setToolTip(f"{task.text} · {task.date_label}")
+            plan = QPushButton("План" if not task.archived else "Вернуть")
+            plan.setAccessibleName(f"Изменить план задачи {task.text}")
+            plan.clicked.connect(lambda: self.edit_plan(task))
+            item.layout().insertWidget(1, plan)
         links = self.links.get(task.id, [])
         link = QPushButton(links[0].icon.replace("&", "&&") if links else "Цель")
         if links:

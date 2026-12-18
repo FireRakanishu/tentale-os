@@ -40,13 +40,22 @@ class DiaryService:
 
     def complete(self, task_id: str, now: datetime) -> Completion:
         task = next((item for item in self.diary.tasks if item.id == task_id), None)
-        if task is None or task.completed_at is not None:
+        if task is None or task.completed_at is not None or task.archived:
             raise ValueError("Задача уже закрыта или отсутствует.")
         self._commit(self.diary.change_completion(task_id, now))
         self._last_completed_id = task_id
-        if task.due_date <= now.date() and not self.diary.pending_by(now.date()):
+        if task.due_date == now.date() and not self.diary.pending_by(now.date()):
             return Completion.DAY
         return Completion.TASK
+
+    def replan(self, task_id: str, due_date: date | None, *, archived: bool = False) -> None:
+        task = next((item for item in self.diary.tasks if item.id == task_id), None)
+        if task is None or task.completed_at is not None:
+            raise ValueError("Задача уже закрыта или отсутствует.")
+        updated = replace(task, due_date=due_date, archived=archived)
+        self._commit(replace(self.diary, tasks=tuple(
+            updated if item.id == task_id else item for item in self.diary.tasks
+        )))
 
     def undo(self) -> None:
         if self._last_completed_id is None:

@@ -9,8 +9,15 @@ from uuid import uuid4
 class Task:
     id: str
     text: str
-    due_date: date
+    due_date: date | None
     completed_at: datetime | None = None
+    archived: bool = False
+
+    @property
+    def date_label(self) -> str:
+        if self.archived:
+            return "Отпущено"
+        return self.due_date.strftime("%d.%m.%y") if self.due_date else "Без срока"
 
 
 GOAL_COLORS = ("#72f995", "#65dbff", "#c5a1ff", "#ff8db8", "#ffcf70", "#ff9374")
@@ -99,23 +106,20 @@ class Diary:
         )
 
     def pending_by(self, day: date) -> list[Task]:
-        return sorted(
-            (task for task in self.tasks if task.completed_at is None and task.due_date <= day),
-            key=lambda task: task.due_date,
-        )
+        return [task for task in self.pending() if task.due_date == day]
 
     def day_progress(self, day: date) -> tuple[int, int]:
         completed = sum(
             task.completed_at is not None
-            and (task.due_date == day or (task.due_date < day and task.completed_at.date() == day))
+            and task.due_date == day and not task.archived
             for task in self.tasks
         )
         return completed, completed + len(self.pending_by(day))
 
     def pending(self) -> list[Task]:
         return sorted(
-            (task for task in self.tasks if task.completed_at is None),
-            key=lambda task: task.due_date,
+            (task for task in self.tasks if task.completed_at is None and not task.archived),
+            key=lambda task: task.due_date or date.max,
         )
 
     def history(self) -> list[Task]:

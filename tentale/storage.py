@@ -17,11 +17,15 @@ def task_from_json(row: dict) -> Task:
         raise ValueError("У задачи отсутствует ID.")
     if not isinstance(task_text, str) or not task_text.strip():
         raise ValueError("У задачи отсутствует текст.")
+    archived = row.get("archived", False)
+    if not isinstance(archived, bool) or (archived and completed_at is not None):
+        raise ValueError("Неверный статус задачи.")
     return Task(
         task_id,
         task_text,
-        date.fromisoformat(row["due_date"]),
+        date.fromisoformat(row["due_date"]) if row["due_date"] is not None else None,
         datetime.fromisoformat(completed_at) if completed_at is not None else None,
+        archived,
     )
 
 
@@ -29,7 +33,8 @@ def task_to_json(task: Task) -> dict:
     return {
         "id": task.id,
         "text": task.text,
-        "due_date": task.due_date.isoformat(),
+        "due_date": task.due_date.isoformat() if task.due_date else None,
+        "archived": task.archived,
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
     }
 
@@ -50,7 +55,7 @@ class DiaryStore:
     def load(self, legacy_dirs: tuple[Path, ...]) -> Diary:
         if self.path.exists():
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("version") not in (1, 2):
+            if not isinstance(data, dict) or data.get("version") not in (1, 2, 3):
                 raise ValueError("Неподдерживаемый формат ежедневника.")
             tasks = tuple(task_from_json(row) for row in data["tasks"])
             if len({task.id for task in tasks}) != len(tasks):
@@ -62,7 +67,7 @@ class DiaryStore:
                 tasks,
                 date.fromisoformat(last_boot) if last_boot is not None else None,
                 data["sound_enabled"],
-                tuple(goal_from_json(row) for row in data["goals"]) if data["version"] == 2 else (),
+                tuple(goal_from_json(row) for row in data["goals"]) if data["version"] >= 2 else (),
             )
         return self.import_legacy(legacy_dirs)
 
@@ -107,7 +112,7 @@ class DiaryStore:
 
     def save(self, diary: Diary) -> None:
         payload = {
-            "version": 2,
+            "version": 3,
             "goals": [asdict(goal) for goal in diary.goals],
             "tasks": [task_to_json(task) for task in diary.tasks],
             "last_boot": diary.last_boot.isoformat() if diary.last_boot else None,

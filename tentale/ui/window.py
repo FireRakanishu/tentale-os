@@ -46,6 +46,7 @@ class MarathonApp(QWidget):
 
         self.dashboard = Dashboard(service)
         self.dashboard.goals.changed.connect(self.render_tasks)
+        self.dashboard.plan_changed.connect(self.plan_changed)
         self.dashboard.sync_sound_button(self.sounds.enabled)
         pages = QStackedWidget(self)
         pages.addWidget(self.dashboard)
@@ -110,6 +111,12 @@ class MarathonApp(QWidget):
         self.sounds.set_enabled(enabled)
         self.dashboard.sync_sound_button(enabled)
         self.set_status("Звук включён." if enabled else "Звук отключён.")
+
+    def plan_changed(self):
+        self.today = date.today()
+        self.last_activity = monotonic()
+        self.set_status("План обновлён.")
+        self.render_tasks()
 
     def toggle_future(self) -> None:
         self.dashboard.future_open = not self.dashboard.future_open
